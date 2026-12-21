@@ -14,6 +14,40 @@
     }
     if (d.yc === 'event') (listeners[d.name] || []).forEach(function (cb) { cb({ event: d.name, payload: d.payload }); });
   });
+  // ── The document's bytes without base64 text (v0.1.45, perf/editor-bin-bytes) ──
+  // WHY: a real workbook's Editor.bin is ~100 MB. bridge.js turned it into text one character at a
+  // time (a 100 MB string concatenated byte by byte: ~6 s measured, with the page frozen), then the
+  // host moved 140 MB of text across two process hops and decoded it. A host that says it takes raw
+  // bytes ('host-features' → binBytes) gets the bytes themselves, transferred, not copied; every
+  // other host (an older YouCoded) still gets base64 text, now built in chunks (same output).
+  var hostBytes = false;
+  window.addEventListener('message', function (e) {
+    if (e.source !== window.parent) return;
+    var d = e.data || {};
+    if (d.yc === 'event' && d.name === 'host-features' && d.payload && d.payload.binBytes === true) hostBytes = true;
+  });
+  // What bridge.js hands write_editor_bin: bytes (an ArrayBuffer of exactly the document, ours to
+  // give away) or base64 text. WHY slice(): asc_nativeGetFile may return a view into a larger
+  // buffer; sending the view would copy — or, transferred, detach — all of it.
+  window.__ycBinPayload = function (binData) {
+    var bytes;
+    if (typeof binData === 'string') {
+      bytes = new Uint8Array(binData.length);
+      for (var j = 0; j < binData.length; j++) bytes[j] = binData.charCodeAt(j) & 255;
+    } else bytes = binData instanceof Uint8Array ? binData : new Uint8Array(binData);
+    if (hostBytes) return bytes.slice().buffer;
+    var binary = '';
+    for (var i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(binary);
+  };
+  // What bridge.js's open does with what the host sent: bytes as they are, or base64 text decoded.
+  window.__ycBinToBytes = function (data) {
+    if (typeof data !== 'string') return data instanceof Uint8Array ? data : new Uint8Array(data);
+    var binaryStr = atob(data);
+    var bytes = new Uint8Array(binaryStr.length);
+    for (var i = 0; i < binaryStr.length; i++) bytes[i] = binaryStr.charCodeAt(i);
+    return bytes;
+  };
   function invoke(cmd, args) {
     // WHY answered here (v0.1.18, Print): the editor's print panel waits for a printer list before
     // its Print button works. The host prints through the operating system's dialog, which lists
@@ -32,7 +66,12 @@
     }
     return new Promise(function (resolve, reject) {
       var id = ++seq; pending[id] = { resolve: resolve, reject: reject };
-      window.parent.postMessage({ yc: 'rpc', id: id, cmd: cmd, args: args || {} }, '*');
+      var msg = { yc: 'rpc', id: id, cmd: cmd, args: args || {} };
+      // WHY the flag: tells the host it may answer the document as bytes rather than text.
+      if (hostBytes && (cmd === 'open_file' || cmd === 'recovery_load')) msg.bytes = true;
+      // WHY transferred: the 100 MB goes to the host without being cloned (the buffer is ours — see __ycBinPayload).
+      var move = cmd === 'write_editor_bin' && args && args.data instanceof ArrayBuffer ? [args.data] : undefined;
+      if (move) window.parent.postMessage(msg, '*', move); else window.parent.postMessage(msg, '*');
     });
   }
   window.__TAURI__ = {

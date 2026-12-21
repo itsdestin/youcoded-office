@@ -126,6 +126,26 @@ await replaceOnce('bridge.js',
   "    var fileName = filePath.replace(/\\\\/g, '/').split('/').pop();\n" +
   "    window._pendingFileData = { data: b64data, path: filePath, name: fileName };\n",
   "    window._pendingFileData = await window.__ycOpenFile(invoke, filePath);\n");
+// 12. The document's bytes cross the bridge as bytes, not base64 text (v0.1.45, perf/editor-bin-bytes).
+//     WHY: a 100 MB Editor.bin became a 140 MB string built one character at a time (~6 s, page
+//     frozen) — see bridge/tauri-relay.js __ycBinPayload / __ycBinToBytes, which send bytes to a host
+//     that asks for them and keep base64 text (built in chunks) for any other. Both save sites (the
+//     editor's save, and Print which runs after step 8's change) and the open path are patched; the
+//     recovery journal's start no longer repeats the whole document as text (the host only reads its type).
+const B64_BLOCK = "      var b64;\n      if (typeof binData === 'string') {\n        b64 = btoa(binData);\n      } else {\n        var binary = '';\n        var bytes = new Uint8Array(binData);\n        for (var i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);\n        b64 = btoa(binary);\n      }\n";
+await replaceOnce('bridge.js',
+  B64_BLOCK + "\n      await invoke('write_editor_bin', { data: b64 });\n\n      var currentPath",
+  "      var b64 = window.__ycBinPayload(binData);\n\n      await invoke('write_editor_bin', { data: b64 });\n\n      var currentPath");
+await replaceOnce('bridge.js',
+  B64_BLOCK + "      await invoke('write_editor_bin', { data: b64 });\n      window.AscDesktopEditor._isPrinting = false;",
+  "      var b64 = window.__ycBinPayload(binData);\n      await invoke('write_editor_bin', { data: b64 });\n      window.AscDesktopEditor._isPrinting = false;");
+await replaceOnce('bridge.js',
+  "    var binaryStr = atob(b64data);\n    var bytes = new Uint8Array(binaryStr.length);\n    for (var i = 0; i < binaryStr.length; i++) {\n      bytes[i] = binaryStr.charCodeAt(i);\n    }\n",
+  "    var bytes = window.__ycBinToBytes(b64data);\n");
+await replaceOnce('bridge.js',
+  "    data: b64data\n  }).catch(function(e) {\n    window._eoLog('[RECOVER] begin failed: '",
+  "    data: typeof b64data === 'string' ? b64data : undefined\n  }).catch(function(e) {\n    window._eoLog('[RECOVER] begin failed: '");
+
 // 11. PowerPoint's standard themes (v0.1.37). WHY: the Design tab lists the themes named in
 //     AscCommon.g_defaultThemes, read once when the editor starts. build/gen-themes.mjs makes them
 //     (sdkjs/slide/themes/themes.js, theme<N>/theme.bin, the picture strips); euro-office-lite's

@@ -10,12 +10,15 @@ const run = promisify(execFile);
 
 // build/patch.mjs against a tiny stand-in for euro-office-lite's built folder — the same text
 // the real files carry at the pinned tag — so its changes are checked without a full build.
+// The editor's own text-building block, as the pinned tag has it at both its save and print sites.
+const B64_BLOCK = "      var b64;\n      if (typeof binData === 'string') {\n        b64 = btoa(binData);\n      } else {\n        var binary = '';\n        var bytes = new Uint8Array(binData);\n        for (var i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);\n        b64 = btoa(binary);\n      }\n";
+
 async function patchedCopy() {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'yco-patch-'));
   await writeFile(path.join(dir, 'index.html'), '<html><head></head></html>');
   await writeFile(path.join(dir, 'bridge.js'), "var ASC_PROTO_BASE = _isWindows ? 'http://ascdesktop.localhost/' : 'ascdesktop://';\n" +
     "            await invoke('save_file_as', { path: savePath });\n            if (pathExt !== 'pdf') {\n              invoke('set_window_title', {});\n            }\n" +
-    "    try {\n      window.AscDesktopEditor._isPrinting = true;\n" +
+    "    try {\n      window.AscDesktopEditor._isPrinting = true;\n" + B64_BLOCK +
     "      await invoke('write_editor_bin', { data: b64 });\n" +
     "      var pdfPath = await invoke('print_document');\n\n" +
     "      if (printerName) {\n        var printResult = await invoke('plugin:printer|print_pdf', {\n          id: printerName,\n          path: pdfPath,\n          printer: printerName,\n          print_settings: '{}',\n          remove_after_print: true\n        });\n" +
@@ -24,6 +27,9 @@ async function patchedCopy() {
     "    } catch(e) {\n      window._eoLog('[EO] Print: ERROR: ' + (e.message || e));\n" +
     "      if (ref.ew && ref.ew.DesktopOfflineAppDocumentEndSave) {\n        ref.ew.DesktopOfflineAppDocumentEndSave(1);\n      }\n" +
     "    } finally {\n      window.AscDesktopEditor._isPrinting = false;\n    }\n" +
+    "      var binData = ref.editor.asc_nativeGetFile();\n" + B64_BLOCK + "\n      await invoke('write_editor_bin', { data: b64 });\n\n      var currentPath = await invoke('get_current_path');\n" +
+    "function _recoveryBegin(b64data, name, path) {\n  invoke('recovery_begin', {\n    docType: 'word',\n    data: b64data\n  }).catch(function(e) {\n    window._eoLog('[RECOVER] begin failed: ' + e);\n  });\n}\n" +
+    "function _loadEditorBin(b64data, fileName, options) {\n  try {\n    var binaryStr = atob(b64data);\n    var bytes = new Uint8Array(binaryStr.length);\n    for (var i = 0; i < binaryStr.length; i++) {\n      bytes[i] = binaryStr.charCodeAt(i);\n    }\n    file.data = bytes;\n  } catch (e) {}\n}\n" +
     "  try {\n    var b64data = await invoke('open_file', { path: filePath });\n    var fileName = filePath.replace(/\\\\/g, '/').split('/').pop();\n" +
     "    window._pendingFileData = { data: b64data, path: filePath, name: fileName };\n    if (window._openEditor) {\n");
   await writeFile(path.join(dir, 'editor-patches.js'),
@@ -153,4 +159,15 @@ test('the presentation page loads the standard theme names right after its SDK',
   const word = await readFile(path.join(dir, 'web-apps', 'apps', 'documenteditor', 'main', 'index.html'), 'utf8');
   assert.doesNotMatch(word, /themes\.js/);
   await rm(dir, { recursive: true, force: true });
+});
+
+// v0.1.45 (perf/editor-bin-bytes): the document's bytes cross the bridge as bytes, not base64 text.
+test('both save sites and the open path take the bytes helpers, and the journal start stops repeating the document', async () => {
+  const dir = await patchedCopy();
+  const js = await readFile(path.join(dir, 'bridge.js'), 'utf8');
+  assert.equal(js.split('window.__ycBinPayload(binData)').length - 1, 2, 'the save and the print site');
+  assert.doesNotMatch(js, /String\.fromCharCode\(bytes\[i\]\)/, 'no byte-by-byte text building left');
+  assert.match(js, /var bytes = window\.__ycBinToBytes\(b64data\);/);
+  assert.match(js, /data: typeof b64data === 'string' \? b64data : undefined/);
+  assert.doesNotMatch(js, /atob\(b64data\)/);
 });
