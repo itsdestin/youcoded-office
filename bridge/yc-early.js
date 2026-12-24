@@ -296,8 +296,23 @@
   }
   clearSeeThroughDesk(window.HTMLCanvasElement);
 
+  // ── New content never reuses a recovered piece's number ──
+  // WHY: sdkjs names each new piece (paragraph, picture…) from a counter that restarts at 0 on every
+  // open, and replayed unsaved edits do not advance it. Typing after a recovery then takes a recovered
+  // piece's name and replaces it: a picture vanishes and the editor stops. Each open counts from the
+  // clock instead (seconds would repeat within one, so milliseconds), which no earlier open reached.
+  function freshIds(counter) {
+    if (!counter || counter.__ycFresh || typeof counter.Clear !== 'function' || typeof counter.m_nIdCounterEdit !== 'number') return;
+    var clear = counter.Clear;
+    var fromClock = function () { counter.m_nIdCounterEdit = Math.max(counter.m_nIdCounterEdit, Date.now() - 17e11); };
+    counter.Clear = function () { var r = clear.apply(this, arguments); fromClock(); return r; };
+    counter.__ycFresh = true;
+    fromClock();
+  }
+
   onDefine(window, 'AscCommon', function (ns) {
     onDefine(ns, 'baseEditorsApi', quietApi);
+    onDefine(ns, 'g_oIdCounter', freshIds);
     onDefineWrap(ns, 'ScrollSettings', slimSettings);
     onDefine(ns, 'ScrollObject', slimScroll);
   });

@@ -285,3 +285,25 @@ test('a canvas scrollbar wears the current theme colours, and all of them redraw
   a.__ycRedrawScrolls();
   assert.equal(still.context.ops.length, 0);
 });
+
+// The counter that names new content restarts at 0 on every open; replayed edits do not advance it.
+test('new content is numbered past anything an earlier open could have named, also after a Clear', async () => {
+  const a = await editorPage();
+  const start = Date.now() - 17e11;
+  const counter = { m_nIdCounterEdit: 0, Clear() { this.m_nIdCounterEdit = 0; return 'cleared'; }, next() { return ++this.m_nIdCounterEdit; } };
+  a.AscCommon = a.AscCommon || {};
+  a.AscCommon.g_oIdCounter = counter;
+  const first = a.AscCommon.g_oIdCounter.next();
+  assert.ok(first > start, 'numbered from the clock');
+  assert.equal(counter.Clear(), 'cleared');
+  assert.ok(counter.next() > start, 'still from the clock after a Clear');
+  assert.ok(first < Number.MAX_SAFE_INTEGER / 1000 && Number.isInteger(first));
+});
+
+test('a changed editor without that counter is left alone', async () => {
+  const a = await editorPage();
+  const odd = { Clear() {} };
+  a.AscCommon = { g_oIdCounter: odd };
+  assert.equal(a.AscCommon.g_oIdCounter, odd);
+  assert.equal('m_nIdCounterEdit' in odd, false);
+});
