@@ -7,12 +7,12 @@ import vm from 'node:vm';
 // sdkjs closes the cell being typed in on every save, and the next letter replaces what it holds.
 const BRIDGE = process.env.BRIDGE || path.resolve(import.meta.dirname, '..', 'bridge', 'yc-bridge.js');
 
-async function load({ editing = true, modified = true } = {}) {
+async function load({ editing = true, modified = true, mistake = false } = {}) {
   const src = await readFile(BRIDGE, 'utf8');
   const listeners = [], timers = [], log = [], intervals = [];
   const proto = {
     asc_getCellEditMode() { return this.editing; },
-    asc_closeCellEditor() { if (this.editing) { this.editing = false; this.modified = true; log.push('cell finished'); } return true; },
+    asc_closeCellEditor() { if (mistake) return false; if (this.editing) { this.editing = false; this.modified = true; log.push('cell finished'); } return true; },
     asc_registerCallback() {},
     isDocumentModified() { return this.modified; },
     asc_Save() { this.asc_closeCellEditor(); log.push('saved'); },
@@ -23,7 +23,7 @@ async function load({ editing = true, modified = true } = {}) {
   const store = { getItem: () => null, setItem() {} };
   const editorWin = { location: 'office://t/web-apps/apps/spreadsheeteditor/main/index.html', localStorage: store, document: doc, dispatchEvent() {}, Event: function () {}, Asc: { editor: api }, editor: api };
   doc.defaultView = editorWin;
-  const parent = { postMessage: (m) => { if (/journaled|save-pressed/.test(m.type)) log.push(m.type); } };
+  const parent = { postMessage: (m) => { if (/journaled|save-pressed/.test(m.type)) log.push(m.unfinished ? `${m.type}, unfinished` : m.type); } };
   const win = {
     parent, location: { origin: 'office://t' }, localStorage: store,
     addEventListener: (t, cb) => { if (t === 'message') listeners.push(cb); },
@@ -64,6 +64,12 @@ test('sending the edits before a close finishes the cell first, so its text is a
   const { log, post } = await load();
   post('yc:office-journal');
   assert.deepEqual(log, ['cell finished', 'edits sent', 'yc:office-journaled']);
+});
+
+test('a cell with a mistake in its formula is reported, so the host does not close over it', async () => {
+  const { log, post } = await load({ mistake: true });
+  post('yc:office-journal');
+  assert.deepEqual(log, ['edits sent', 'yc:office-journaled, unfinished']);
 });
 
 test('a pressed Save counts a half-typed cell as something to save', async () => {

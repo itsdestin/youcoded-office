@@ -1500,7 +1500,9 @@
         api._autoSave();
       }
     } catch (e) { logLine('[YC] sending edits before close failed: ' + ((e && e.message) || e)); }
-    window.parent.postMessage({ type: 'yc:office-journaled' }, '*');
+    // A mistake in a formula keeps the cell open: the host must not close over it.
+    var cell = editorApi(), open = !!(cell && typeof cell.asc_getCellEditMode === 'function' && cell.asc_getCellEditMode());
+    window.parent.postMessage(open ? { type: 'yc:office-journaled', unfinished: true } : { type: 'yc:office-journaled' }, '*');
   }
   function run(cmd) {
     // v0.1.21: open the editor's comments panel (left strip). Only opens — its button toggles, and
