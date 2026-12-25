@@ -193,7 +193,7 @@ const SDK_CELL = [
   'initExternalReferenceUpdateTimer', 'WorkbookView', 'AscDesktopEditor_PrintOptions',
   'wbModel', 'getWorksheet', 'cellCommentator', 'removeComment', 'changeComment', 'isLockedComment', '_addComment',
   'aComments', 'aReplies', 'sGuid', 'sOOTime', 'sTime', 'sText', 'sUserName', 'bSolved', 'nCol', 'nRow',
-  'asc_getCellEditMode',
+  'asc_getCellEditMode', 'asc_closeCellEditor',
   // v0.1.30: a sheet's view counts at least 1000 rows and 52 columns (yc-early.js steadySheetScroll).
   'WorksheetView', '_initRowsCount', '_initColsCount', 'nRowsCount', 'nColsCount', 'setColsCount',
 ];

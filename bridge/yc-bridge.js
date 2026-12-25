@@ -1391,6 +1391,8 @@
       api.asc_Save = function () {
         var save = proto && proto.asc_Save;
         var modified = true;
+        // A half-typed cell is no change until it is finished, so a pressed Save would find nothing to save.
+        if (arguments.length === 0) finishCell(this);
         try { if (typeof this.isDocumentModified === 'function') modified = this.isDocumentModified(); } catch (e) { /* treat as modified */ }
         // Only the person's plain Save: web-apps calls asc_Save() with no arguments (button,
         // Ctrl+S, File → Save). Anything with arguments — editor-patches.js's Save As/PDF,
@@ -1468,8 +1470,21 @@
     // silently miss the edits. The host asks only when it knows edits are unsaved, so an editor
     // that says "nothing changed" goes straight to LocalFileSave, which saves the current content.
     var unchanged = api && typeof api.isDocumentModified === 'function' && !api.isDocumentModified();
+    leaveCellOpen(api);
     if (api && typeof api.asc_Save === 'function' && !unchanged) { api.asc_Save(false); return; }
     if (window.AscDesktopEditor) window.AscDesktopEditor.LocalFileSave('', '', null, 0, null);
+  }
+  // sdkjs closes the cell being typed in on every save, and the next letter then replaces what it
+  // holds. An autosave comes while the person types, so it saves around the open cell; the host
+  // asks for the cell to be finished first (yc:office-finish-typing) when the person saves or leaves.
+  function leaveCellOpen(api) {
+    if (!api || typeof api.asc_getCellEditMode !== 'function' || !api.asc_getCellEditMode()) return;
+    api.asc_closeCellEditor = function () { return true; };
+    setTimeout(function () { delete api.asc_closeCellEditor; }, 0);
+  }
+  function finishCell(api) {
+    try { if (api && typeof api.asc_closeCellEditor === 'function') api.asc_closeCellEditor(); }
+    catch (e) { logLine('[YC] finishing the typed cell failed: ' + ((e && e.message) || e)); }
   }
   // ── Edits now, the window is closing (v0.1.25, finish plan Task 8 fix round 1) ──
   // WHY: edits reach the host's recovery journal about once a second (streamEdits); a window closed
@@ -1477,6 +1492,7 @@
   // autosave step is run at once with its timer cleared (it sends the edits — changes only, never a
   // save of the document), and the answer goes to the host AFTER them, so it knows they arrived.
   function sendEditsNow() {
+    finishCell(editorApi());
     try {
       var api = editorApi();
       if (api && typeof api._autoSave === 'function') {
@@ -1574,6 +1590,7 @@
     // frame whose editor API is not reachable yet.
     if (d.type === 'yc:office-save') save();
     if (d.type === 'yc:office-journal') sendEditsNow();
+    if (d.type === 'yc:office-finish-typing') finishCell(editorApi());
   });
   setInterval(function () { if (slim) reportState(); }, 250);
   // Editor frames appear late and are rebuilt on open; re-walk when the tree changes.
